@@ -18,8 +18,7 @@ class ChewingKeyboard(context: Context, theme: Theme) : BaseKeyboard(context, th
         const val Name = "Chewing"
         const val InputMethodName = "chewing"
 
-        // Keep the utility keys compact so the flexible space key retains enough room for
-        // reliable taps and horizontal cursor swipes.
+        // Each side uses one wide and two narrow key widths, keeping Space centered.
         private const val BottomKeyWidth = 0.07f
         private const val WideBottomKeyWidth = 0.12f
 
@@ -48,7 +47,7 @@ class ChewingKeyboard(context: Context, theme: Theme) : BaseKeyboard(context, th
             arrayOf(KeyDef.Popup.Preview(label))
         )
 
-        internal fun punctuationKey(label: String) = KeyDef(
+        private fun punctuationKey(label: String) = KeyDef(
             KeyDef.Appearance.Text(
                 label,
                 textSize = 23f,
@@ -70,9 +69,8 @@ class ChewingKeyboard(context: Context, theme: Theme) : BaseKeyboard(context, th
                 punctuationKey("，"),
                 LanguageKey(percentWidth = BottomKeyWidth),
                 SpaceKey(),
-                punctuationKey("。"),
-                BackspaceKey(percentWidth = BottomKeyWidth),
-                ReturnKey(percentWidth = WideBottomKeyWidth)
+                BackspaceKey(percentWidth = WideBottomKeyWidth),
+                ReturnKey(percentWidth = 2 * BottomKeyWidth)
             )
         )
 
