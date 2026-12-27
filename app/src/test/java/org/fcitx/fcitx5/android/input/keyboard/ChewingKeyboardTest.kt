@@ -70,12 +70,11 @@ class ChewingKeyboardTest {
     @Test
     fun punctuationCommitsChineseCharactersAndSymbolKeyIsAbsent() {
         listOf("，", "。").forEach { punctuation ->
-            val key = ChewingKeyboard.punctuationKey(punctuation)
-            assertEquals(punctuation, (key.appearance as KeyDef.Appearance.Text).displayText)
-            assertEquals(
-                setOf(KeyDef.Behavior.Press(KeyAction.CommitAction(punctuation))),
-                key.behaviors
-            )
+            val key = ChewingKeyboard.Layout.last().single {
+                (it.appearance as? KeyDef.Appearance.Text)?.displayText == punctuation
+            }
+            val press = key.behaviors.single() as? KeyDef.Behavior.Press
+            assertEquals(KeyAction.CommitAction(punctuation), press?.action)
         }
         assertFalse(ChewingKeyboard.Layout.flatten().any {
             (it.appearance as? KeyDef.Appearance.Text)?.displayText == "符"
