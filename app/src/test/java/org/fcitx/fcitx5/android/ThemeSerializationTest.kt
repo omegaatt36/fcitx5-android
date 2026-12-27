@@ -79,7 +79,7 @@ class ThemeSerializationTest {
                "barColor":1275068416,
                "keyboardColor":0,
                "keyBackgroundColor":1275068415,
-               "keyTextColor":-1,
+               "keyTextColor":-16711936,
                "altKeyBackgroundColor":218103807,
                "altKeyTextColor":-905969665,
                "accentKeyBackgroundColor":-10577930,
@@ -98,7 +98,13 @@ class ThemeSerializationTest {
             }
         """.trimIndent()
         val (decoded, migrated) = raw.toCustomTheme()
-        Assert.assertEquals("Migration shouldn't happen", false, migrated)
-        Assert.assertEquals("Round trip", decoded, decoded.toJson().toCustomTheme().first)
+        Assert.assertTrue("Version 2.0 should be migrated", migrated)
+        Assert.assertEquals(decoded.keyTextColor, decoded.candidateTextColor)
+        Assert.assertEquals(decoded.keyTextColor, decoded.candidateLabelColor)
+        Assert.assertEquals(decoded.altKeyTextColor, decoded.candidateCommentColor)
+
+        val (reloaded, migratedAgain) = decoded.toJson().toCustomTheme()
+        Assert.assertFalse("Saved theme should not need another migration", migratedAgain)
+        Assert.assertEquals("Round trip", decoded, reloaded)
     }
 }

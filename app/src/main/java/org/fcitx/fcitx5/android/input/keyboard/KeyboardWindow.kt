@@ -60,8 +60,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
             if (target == TextKeyboard.Name) selectKeyboard(inputClass, ime) else target
 
         internal fun shouldRememberSymbolLayout(target: String) =
-            target != TextKeyboard.Name && target != ChewingKeyboard.Name &&
-                !target.endsWith(" Symbols")
+            target != TextKeyboard.Name && target != ChewingKeyboard.Name
     }
 
     override val key: EssentialWindow.Key
@@ -94,19 +93,6 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
     private var lastSymbolType: String by AppPrefs.getInstance().internal.lastSymbolLayout
 
     private val currentKeyboard: BaseKeyboard? get() = keyboards[currentKeyboardName]
-
-    private fun alphabeticName(ime: InputMethodEntry): String =
-        if (ChewingKeyboard.isChewing(ime)) ChewingKeyboard.Name
-        else KeyboardLayoutRegistry.forInputMethod(ime.uniqueName).name
-
-    private fun ensureLayout(name: String, ime: InputMethodEntry) {
-        if (keyboards.containsKey(name)) return
-        val spec = KeyboardLayoutRegistry.forInputMethod(ime.uniqueName)
-        when (name) {
-            spec.name -> keyboards[name] = TextKeyboard(context, theme, spec)
-            spec.symbolLayoutName -> keyboards[name] = SymbolKeyboard(context, theme, spec)
-        }
-    }
 
     private val keyActionListener = KeyActionListener { it, source ->
         if (it is KeyAction.LayoutSwitchAction) {
@@ -152,14 +138,11 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         val requested = to.ifEmpty { lastSymbolType }
         // ABC keys in NumberKeyboard and PickerLayout mean "the active alphabetic layout",
         // not specifically QWERTY. This also restores Chewing after either extended layout.
-        val ime = fcitx.runImmediately { inputMethodEntryCached }
-        var target = resolveTextLayout(
+        val target = resolveTextLayout(
             requested,
             inputClass,
-            ime
+            fcitx.runImmediately { inputMethodEntryCached }
         )
-        if (target == TextKeyboard.Name) target = alphabeticName(ime)
-        ensureLayout(target, ime)
         ContextCompat.getMainExecutor(service).execute {
             if (keyboards.containsKey(target)) {
                 if (remember && shouldRememberSymbolLayout(target)) {
@@ -182,15 +165,12 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
 
     override fun onStartInput(info: EditorInfo, capFlags: CapabilityFlags) {
         inputClass = info.inputType and InputType.TYPE_MASK_CLASS
-        val ime = fcitx.runImmediately { inputMethodEntryCached }
-        val targetLayout = if (selectKeyboard(inputClass, ime) == TextKeyboard.Name)
-            alphabeticName(ime) else selectKeyboard(inputClass, ime)
+        val targetLayout = selectKeyboard(inputClass, fcitx.runImmediately { inputMethodEntryCached })
         switchLayout(targetLayout, remember = false)
     }
 
     override fun onImeUpdate(ime: InputMethodEntry) {
-        val selected = selectKeyboard(inputClass, ime)
-        val targetLayout = if (selected == TextKeyboard.Name) alphabeticName(ime) else selected
+        val targetLayout = selectKeyboard(inputClass, ime)
         if (targetLayout != currentKeyboardName) {
             switchLayout(targetLayout, remember = false)
         } else {
