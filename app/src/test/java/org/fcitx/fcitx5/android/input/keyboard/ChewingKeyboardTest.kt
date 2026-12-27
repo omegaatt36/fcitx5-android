@@ -29,6 +29,7 @@ class ChewingKeyboardTest {
         assertEquals("1", mapping["ㄅ"])
         assertEquals("6", mapping["ˊ"])
         assertEquals("7", mapping["˙"])
+        assertEquals(".", mapping["ㄡ"])
         assertEquals("/", mapping["ㄥ"])
     }
 
@@ -61,33 +62,35 @@ class ChewingKeyboardTest {
     }
 
     @Test
-    fun bottomRowOmitsCandidateKey() {
-        assertFalse(ChewingKeyboard.Layout.last().any {
-            (it.appearance as? KeyDef.Appearance.Text)?.displayText == "選"
-        })
-    }
-
-    @Test
-    fun punctuationCommitsChineseCharactersAndSymbolKeyIsAbsent() {
-        listOf("，", "。").forEach { punctuation ->
-            val key = ChewingKeyboard.Layout.last().single {
-                (it.appearance as? KeyDef.Appearance.Text)?.displayText == punctuation
-            }
-            val press = key.behaviors.single() as? KeyDef.Behavior.Press
-            assertEquals(KeyAction.CommitAction(punctuation), press?.action)
+    fun defaultLayoutOmitsCandidateSymbolAndPeriodKeys() {
+        val labels = ChewingKeyboard.Layout.flatten().mapNotNull {
+            (it.appearance as? KeyDef.Appearance.Text)?.displayText
         }
-        assertFalse(ChewingKeyboard.Layout.flatten().any {
-            (it.appearance as? KeyDef.Appearance.Text)?.displayText == "符"
-        })
+        assertFalse("選" in labels)
+        assertFalse("符" in labels)
+        assertFalse("。" in labels)
     }
 
     @Test
-    fun bottomRowReservesEnoughWidthForSpaceBar() {
+    fun bottomRowCommitsChineseComma() {
+        val comma = ChewingKeyboard.Layout.last()[1]
+        assertEquals("，", (comma.appearance as KeyDef.Appearance.Text).displayText)
+        val press = comma.behaviors.single() as KeyDef.Behavior.Press
+        assertEquals(KeyAction.CommitAction("，"), press.action)
+    }
+
+    @Test
+    fun bottomRowWidensBackspaceAndReturnWithoutShrinkingSpace() {
         val bottomRow = ChewingKeyboard.Layout.last()
+        val backspace = bottomRow.single { it is BackspaceKey }
+        val enter = bottomRow.single { it is ReturnKey }
         val fixedWidth = bottomRow.sumOf { it.appearance.percentWidth.toDouble() }
 
+        assertEquals(6, bottomRow.size)
+        assertEquals(0.12f, backspace.appearance.percentWidth, 0f)
+        assertEquals(0.14f, enter.appearance.percentWidth, 0f)
         assertTrue(bottomRow.any { it is SpaceKey && it.appearance.percentWidth == 0f })
-        assertTrue("space bar has only ${1.0 - fixedWidth} of the row", fixedWidth <= 0.7)
+        assertEquals(0.48, 1.0 - fixedWidth, 0.0001)
     }
 
     @Test
