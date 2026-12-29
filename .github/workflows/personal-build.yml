@@ -1,0 +1,155 @@
+name: Personal Build
+
+# Builds only the APKs this fork is used for: app, Chewing and Anthy, arm64-v8a.
+# The signing key is available to the release job only, which never runs project code.
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: personal-build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes extra-cmake-modules gettext ninja-build
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --install \
+            "platforms;android-36" \
+            "build-tools;36.1.0" \
+            "ndk;28.0.13004108" \
+            "cmake;3.31.6"
+
+      - name: Build unsigned APKs
+        env:
+          BUILD_ABI: arm64-v8a
+        run: |
+          export JAVA_HOME="${JAVA_HOME_17_X64}"
+          base="$(sed -n 's/.*baseVersionName = "\(.*\)"/\1/p' build-logic/convention/src/main/kotlin/Versions.kt)"
+          export BUILD_VERSION_NAME="${base}-zhuyin.${GITHUB_RUN_NUMBER}"
+          ./gradlew --no-daemon \
+            :app:assembleRelease \
+            :plugin:chewing:assembleRelease \
+            :plugin:anthy:assembleRelease
+
+      - name: Collect unsigned APKs
+        run: |
+          mkdir unsigned
+          for module in app plugin/chewing plugin/anthy; do
+            apks=("${module}"/build/outputs/apk/release/*-unsigned.apk)
+            if (( ${#apks[@]} != 1 )) || [[ ! -f "${apks[0]}" ]]; then
+              echo "Error: expected one unsigned APK in ${module}, found: ${apks[*]}" >&2
+              exit 1
+            fi
+            cp -- "${apks[0]}" "unsigned/${module##*/}.apk"
+          done
+
+      - name: Reject network access
+        run: |
+          for apk in unsigned/*.apk; do
+            permissions="$("${ANDROID_HOME}/build-tools/36.1.0/aapt2" dump permissions "${apk}")"
+            printf '%s\n%s\n' "${apk}" "${permissions}"
+            if grep -q 'android\.permission\.INTERNET' <<< "${permissions}"; then
+              echo "Error: ${apk} requests network access." >&2
+              exit 1
+            fi
+          done
+
+      - name: Upload unsigned APKs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-apks
+          path: unsigned/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download unsigned APKs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-apks
+          path: unsigned
+
+      - name: Sign and verify APKs
+        env:
+          SIGN_KEY_BASE64: ${{ secrets.SIGN_KEY_BASE64 }}
+          SIGN_KEY_PWD: ${{ secrets.SIGN_KEY_PWD }}
+          SIGN_KEY_ALIAS: ${{ secrets.SIGN_KEY_ALIAS }}
+        run: |
+          for name in SIGN_KEY_BASE64 SIGN_KEY_PWD SIGN_KEY_ALIAS; do
+            if [[ -z "${!name}" ]]; then
+              echo "Error: repository secret ${name} is missing." >&2
+              exit 1
+            fi
+          done
+
+          tools="$(find "${ANDROID_HOME}/build-tools" -mindepth 1 -maxdepth 1 -name '36.*' | sort -V | tail -n 1)"
+          keystore="${RUNNER_TEMP}/signing.p12"
+          trap 'rm -f "${keystore}"' EXIT
+          (umask 077 && base64 --decode <<< "${SIGN_KEY_BASE64}" > "${keystore}")
+
+          mkdir signed
+          for module in app chewing anthy; do
+            aligned="${RUNNER_TEMP}/${module}.apk"
+            signed="signed/fcitx5-android-${module}-${GITHUB_RUN_NUMBER}.apk"
+            "${tools}/zipalign" -f -P 16 4 "unsigned/${module}.apk" "${aligned}"
+            "${tools}/apksigner" sign \
+              --ks "${keystore}" \
+              --ks-key-alias "${SIGN_KEY_ALIAS}" \
+              --ks-pass env:SIGN_KEY_PWD \
+              --v4-signing-enabled false \
+              --out "${signed}" \
+              "${aligned}"
+            "${tools}/apksigner" verify --print-certs "${signed}" \
+              | sed -n 's/.*certificate SHA-256 digest: //p' >> "${RUNNER_TEMP}/digests"
+          done
+
+          sort -u "${RUNNER_TEMP}/digests" > "${RUNNER_TEMP}/digest"
+          if [[ "$(wc -l < "${RUNNER_TEMP}/digest")" -ne 1 ]]; then
+            echo "Error: the APKs do not share one signing certificate." >&2
+            exit 1
+          fi
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          {
+            printf 'Commit: %s\n\n' "${GITHUB_SHA}"
+            printf 'Signing certificate SHA-256: `%s`\n\n' "$(cat "${RUNNER_TEMP}/digest")"
+            printf 'Install all three APKs from the same release.\n'
+          } > "${RUNNER_TEMP}/notes.md"
+          gh release create "build-${GITHUB_RUN_NUMBER}" signed/*.apk \
+            --target "${GITHUB_SHA}" \
+            --title "Build ${GITHUB_RUN_NUMBER}" \
+            --notes-file "${RUNNER_TEMP}/notes.md"
